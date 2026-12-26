@@ -123,8 +123,10 @@ if (isset($_POST) || $post_bypass) {
         }
         $coupon_code = (Input::get('coupon_code') == '') ? null : Input::get('coupon_code');
         $coupon_type = (Input::get('coupon_type') == '') ? null : Input::get('coupon_type');
-        $coupon_permissions = (Input::get('permissions') == '') ? null : Input::get('permissions');
-        $coupon_required_permissions = (Input::get('required_permissions') == '') ? null : Input::get('required_permissions');
+        $coupon_permissions = Input::get('permissions');
+        $coupon_permissions = is_array($coupon_permissions) ? $coupon_permissions : [];
+        $coupon_required_permissions = Input::get('required_permissions');
+        $coupon_required_permissions = is_array($coupon_required_permissions) ? $coupon_required_permissions : [];
         $coupon_use_limit = (Input::get('coupon_use_limit') == '') ? null : Input::get('coupon_use_limit');
         if ($coupon_use_limit != null && $coupon_use_limit < 0) {
             $errors[] = 'Coupon Use Limmit may not be less than 1';
@@ -132,7 +134,7 @@ if (isset($_POST) || $post_bypass) {
         }
         $coupon_create_amount = (int) Input::get('coupon_create_amount') ?? null;
         $coupon_expiry_date = (Input::get('coupon_expiry_date') == '') ? null : date('Y-m-d H:i:s', strtotime(Input::get('coupon_expiry_date')));
-        if (date('Y-m-d', strtotime($coupon_expiry_date)) == '1969-12-31') {
+        if ($coupon_expiry_date !== null && date('Y-m-d', strtotime($coupon_expiry_date)) == '1969-12-31') {
             $coupon_expiry_date = null;
         }
         if ($coupon_expiry_date != null) {
@@ -152,21 +154,21 @@ if (isset($_POST) || $post_bypass) {
         } else {
             $validation = new Validate();
             $validation->check($_POST, [
-          'coupon_code' => [
-            'display' => 'Coupon Code',
-          ],
-          'coupon_type' => [
-            'display' => 'Coupon Type',
-          ],
-          'coupon_use_limit' => [
-            'display' => 'Coupon Use Limit',
-            'is_numeric' => true,
-          ],
-          'coupon_expiry_date' => [
-            'display' => 'Coupon Expiry Date',
-            'is_datetime' => true,
-          ],
-        ]);
+                'coupon_code' => [
+                    'display' => 'Coupon Code',
+                ],
+                'coupon_type' => [
+                    'display' => 'Coupon Type',
+                ],
+                'coupon_use_limit' => [
+                    'display' => 'Coupon Use Limit',
+                    'is_numeric' => true,
+                ],
+                'coupon_expiry_date' => [
+                    'display' => 'Coupon Expiry Date',
+                    'is_datetime' => true,
+                ],
+            ]);
 
             if ($validation->passed() && $form_valid) {
                 for ($i = 0; $i < $coupon_create_amount; ++$i) {
@@ -182,12 +184,12 @@ if (isset($_POST) || $post_bypass) {
                     }
 
                     $fields = [
-                'Coupon' => $coupon_code,
-                'CouponType' => $coupon_type,
-                'CouponGeneratedByUserId' => $user->data()->id,
-                'CouponUseLimit' => $coupon_use_limit,
-                'CouponExpirationDate' => $coupon_expiry_date,
-              ];
+                        'Coupon' => $coupon_code,
+                        'CouponType' => $coupon_type,
+                        'CouponGeneratedByUserId' => $user->data()->id,
+                        'CouponUseLimit' => $coupon_use_limit,
+                        'CouponExpirationDate' => $coupon_expiry_date,
+                    ];
                     $db->insert('coupons', $fields);
                     if (!$db->error()) {
                         $coupon_id = $db->lastId();
@@ -195,8 +197,8 @@ if (isset($_POST) || $post_bypass) {
 
                         foreach ($coupon_permissions as $coupon_permission) {
                             $perm_fields = [
-                              'fkCouponID' => $coupon_id,
-                              'fkPermissionID' => $coupon_permission,
+                                'fkCouponID' => $coupon_id,
+                                'fkPermissionID' => $coupon_permission,
                             ];
                             $db->insert('coupons_permissions', $perm_fields);
                             if (!$db->error()) {
@@ -208,8 +210,8 @@ if (isset($_POST) || $post_bypass) {
 
                         foreach ($coupon_required_permissions as $coupon_required_permission) {
                             $req_fields = [
-                              'fkCouponID' => $coupon_id,
-                              'fkPermissionID' => $coupon_required_permission,
+                                'fkCouponID' => $coupon_id,
+                                'fkPermissionID' => $coupon_required_permission,
                             ];
                             $db->insert('coupons_required_permissions', $req_fields);
                             if (!$db->error()) {
@@ -254,62 +256,17 @@ if (isset($_POST) || $post_bypass) {
             $coupon_code = $uri_coupon_code;
         }
         $coupon_code = strtoupper($coupon_code);
-        $validate_coupon = Coupons_validateCoupon($coupon_code);
-        if ($validate_coupon['state']) {
-            $validate_coupon = $validate_coupon['data'];
-            $permissions = explode(',', $validate_coupon->PermissionIds);
-            $fields = [
-            'fkCouponID' => $validate_coupon->kCouponID,
-            'fkUserID' => $user->data()->id,
-          ];
-            $db->insert('coupons_history', $fields);
-            if (!$db->error()) {
-                logger($user->data()->id, 'Coupons', "Redeemed Coupon {$coupon_code}");
-                foreach ($permissions as $perm) {
-                    if ($perm == '' || $perm == null) {
-                        continue;
-                    }
-                    if (!hasPerm($perm, null, false)) {
-                        $fields = [
-                        'user_id' => $user->data()->id,
-                        'permission_id' => $perm,
-                      ];
-                        $db->insert('user_permission_matches', $fields);
-                        if (!$db->error()) {
-                            $track_permission = Coupons_trackReward('Permission_Add', $perm);
-                            if ($track_permission['state']) {
-                                logger($user->data()->id, 'Coupons', "Added Permission #{$perm} to User");
-                            } else {
-                                logger($user->data()->id, 'Coupons', "[UNTRACKED] Added Permission #{$perm} to User");
-                            }
-                        } else {
-                            logger($user->data()->id, 'Coupons', "Failed to Add Permission #{$perm} to User", ['ERROR' => $db->errorString()]);
-                        }
-                    } else {
-                        logger($user->data()->id, 'Coupons', "Skipping Addition of Permission #{$perm} to User", ['ERROR' => 'user_has_perm']);
-                    }
-                }
-                $page = 'redeemed';
-                Coupons_onCouponRedeem($validate_coupon);
-            } else {
-                logger($user->data()->id, 'Coupons', "Failed Redeeming Coupon {$coupon_code}", ['ERROR' => $db->errorString()]);
-                $action = 'internal_error';
-            }
+        $result = Coupons_redeemCoupon($coupon_code);
+        if ($result['state']) {
+            $page = 'redeemed';
         } else {
-            logger($user->data()->id, 'Coupons', "Failed Redeeming Coupon {$coupon_code}", ['ERROR' => $validate_coupon['error']]);
-            switch ($validate_coupon['error']) {
-                case 'db_no_results':
-                    $action = 'invalid_code';
-                    break;
-                default:
-                    $action = 'internal_error';
-                    break;
-            }
+            logger($user->data()->id, 'Coupons', 'Redemption failed', ['ERROR' => $result['error']]);
+            $action = in_array($result['error'], ['db_no_results', 'missing_permission'], true) ? 'invalid_code' : 'internal_error';
         }
     }
 }
 
-$stored_errors = json_decode(Session::get('errors')) ?? [];
+$stored_errors = json_decode(Session::get('errors') ?? '[]') ?? [];
 foreach ($stored_errors as $stored_error) {
     $errors[] = $stored_error;
 }
@@ -332,7 +289,7 @@ if ($page == null && !isset($action)) {
         <h5>Enter the coupon code you've been provided below.</h5>
       <?php } elseif ($action == 'invalid_code') { ?>
         <h1>Oh no... &#128533;</h1>
-        <h5>The code you entered was invalid or expired</h5>
+        <h5>This code is invalid, expired, fully used or unavailable for your account.</h5>
         <p>Please try again later or contact our team for support</p>
       <?php } elseif ($action == 'internal_error') { ?>
         <h1>Oh no... &#128533;</h1>
@@ -348,7 +305,11 @@ if ($page == null && !isset($action)) {
     <?php } elseif ($page == 'redeemed') { ?>
       <h1>Congrats! &#129395;</h1>
       <h5>You've redeemed the code!</h5>
-      <p>The rewards for redeeming this code will be applied shortly.</p>
+      <?php if (!empty($result['hook_failed'])) { ?>
+        <p>Your code was redeemed, but an extra reward may need attention. Contact support before trying again.</p>
+      <?php } else { ?>
+        <p>The rewards for redeeming this code will be applied shortly.</p>
+      <?php } ?>
     <?php } elseif ($page == 'dashboard') { ?>
       <?php if ($action == null) { ?>
         <h1>Coupons Dashboard</h1>
@@ -384,7 +345,7 @@ if ($page == null && !isset($action)) {
                         <?php } ?>
                       </td>
                       <td>
-                        <button class="btn btn-sm btn-secondary" data-clipboard-text="<?php echo str_replace('dashboard', 'redeem', explode('?', 'https://'.Server::get('HTTP_HOST').Server::get('REQUEST_URI'))[0]).$coupon->Coupon.'/'; ?>">Copy Redemption Link</button>
+                        <button class="btn btn-sm btn-secondary" data-coupon-path="<?= htmlspecialchars($us_url_root . 'coupons/redeem/' . rawurlencode((string) $coupon->Coupon) . '/', ENT_QUOTES, 'UTF-8') ?>">Copy Redemption Link</button>
                         <button class="btn btn-sm btn-success" id="coupon_metadata" data-id="<?php echo $coupon->Coupon; ?>">Metadata</button>
                         <!-- <button class="btn btn-sm btn-success">Usage</button> -->
                         <a href='<?php echo "{$relRed}task/expire/{$coupon->Coupon}/"; ?>' class="btn btn-sm btn-danger">Expire</a>
@@ -522,7 +483,12 @@ if ($page == null && !isset($action)) {
   <script src="https://cdnjs.cloudflare.com/ajax/libs/datatables/1.10.21/js/jquery.dataTables.min.js" integrity="sha512-BkpSL20WETFylMrcirBahHfSnY++H2O1W+UnEEO4yNIl+jI2+zowyoGJpbtk6bx97fBXf++WJHSSK2MV4ghPcg==" crossorigin="anonymous"></script>
   <script>
   $(function () {
-    new ClipboardJS('.btn');
+    // Keep the browser's public host and port, including IPv6 brackets.
+    new ClipboardJS('[data-coupon-path]', {
+      text: function (button) {
+        return 'https://' + window.location.host + button.dataset.couponPath;
+      }
+    });
 
     main_div = $('main.container')
     main_div.removeClass('container');
