@@ -1,33 +1,36 @@
 <?php
-// Numbered migrations, applied after a Spice Shaker update (and on activation).
-// Add future schema changes as uniquely-numbered blocks (oldest at top); applied state is
-// tracked in us_plugins.updates so each runs once. Wrapped in the master_account check for security.
 
-include 'plugin_info.php';
+// The downloader includes this script without running install.php.
+include __DIR__.'/plugin_info.php';
 if (in_array($user->data()->id, $master_account) && pluginActive($plugin_name, true)) {
-    $count = 0;
+    require_once __DIR__.'/_webroot.php';
     $db = DB::getInstance();
+    $check = $db->query('SELECT id, updates FROM us_plugins WHERE plugin = ?', [$plugin_name])->first();
+    if (!$check) {
+        usError('Coupons could not read its update history.');
 
-    $checkQ = $db->query('SELECT id, updates FROM us_plugins WHERE plugin = ?', [$plugin_name]);
-    if ($checkQ->count() > 0) {
-        $check = $checkQ->first();
-        $existing = ($check->updates == '') ? [] : json_decode($check->updates);
+        return;
+    }
+    $existing = ($check->updates == '') ? [] : json_decode($check->updates, true);
+    if (!is_array($existing)) {
+        usError('Coupons found invalid update history. Review the plugin registration before retrying.');
 
-        // --- migrations go here, each with a unique code ---
-        // $update = '00001';
-        // if (!in_array($update, $existing)) {
-        //     // ...apply the change (ALTER TABLE, etc.)...
-        //     logger($user->data()->id, 'Migrations', "$update applied for $plugin_name");
-        //     $existing[] = $update;
-        //     $count++;
-        // }
+        return;
+    }
 
-        $new = json_encode($existing);
-        $db->update('us_plugins', $check->id, ['updates' => $new, 'last_check' => date('Y-m-d H:i:s')]);
-        if (!$db->error()) {
-            logger($user->data()->id, 'Migrations', "$count migration(s) triggered for $plugin_name");
+    if (!in_array('00001', $existing, true)) {
+        $ready = $couponsWebrootReady ?? Coupons_syncWebroot($abs_us_root.$us_url_root);
+        unset($couponsWebrootReady);
+        if (!$ready) {
+            logger($user->data()->id, 'Migrations', 'Coupons webroot update needs manual review');
+
+            return;
+        }
+        $existing[] = '00001';
+        if (!$db->update('us_plugins', $check->id, ['updates' => json_encode($existing), 'last_check' => date('Y-m-d H:i:s')])) {
+            usError('Coupons updated its pages but could not save the migration status.');
         } else {
-            logger($user->data()->id, 'USPlugins', 'Failed to save updates, Error: ' . $db->errorString());
+            logger($user->data()->id, 'Migrations', 'Coupons webroot update 00001 completed');
         }
     }
 }

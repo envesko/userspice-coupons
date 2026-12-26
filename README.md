@@ -26,6 +26,43 @@ UserSpice can be downloaded from their [website](https://userspice.com/) or on [
 5. **IMPORTANT**: Click the Configure Button to Initialize the Plugin on Fresh Installs
 6. **RECOMMENDED** Add a hyperlink to the redemption page within your project or navigation: `<<PROJECT_URL>>/coupons/`
 
+## Upgrading from 1.1.1
+
+**Keep 1.1.1 active during the update.** Its Deactivate action drops coupon data.
+Back up all five coupon tables and the site's `coupons/` directory first. Pause
+redemptions while updating the plugin and running migration `00001`.
+
+The update refreshes stock copies of `index.php`, `api.php` and `.htaccess` in
+`coupons/`. It preserves unfamiliar files and reports which pages need attention.
+If a page is customized, review the changes against the new `files/` version before
+resuming redemptions. Move custom behavior into site hooks where possible. Retry
+the migration with stock pages to complete the update. A customized page keeps
+the migration pending and may still run the old redemption logic.
+
+With this fix installed, Deactivate keeps all five tables and leaves the pages
+inactive. Reactivation reuses the data. **Delete** removes the five tables and
+recognized stock pages. An upgrade cannot recover data lost to a previous uninstall.
+
+## Redemption behavior
+
+Redemption requires InnoDB for `users`, `user_permission_matches`, `coupons`,
+`coupons_history` and `coupons_rewards`. Check older installations before updating.
+The plugin does not convert tables. A failed permission grant or reward record
+rolls back the entire use, including history. Concurrent requests share the same
+use limit. The site hook `Coupons_onCouponRedeem` runs after commit. If it fails,
+check the site's custom reward before taking action. The use has already counted.
+
+## Local regression test
+
+Use PHP CLI with PDO MySQL and `proc_open`, a disposable loopback MySQL server
+on a nonstandard port, and a UserSpice source tree. Set `US_TEST_SOURCE` to the
+directory containing `users/`, and set `US_TEST_PORT`, `US_TEST_USER` and
+`US_TEST_PASSWORD` for a test account permitted to create and drop `us_plugin_test_*`
+schemas and run triggers. Set `US_TEST_COUPONS_LEGACY` to the extracted 1.1.1
+plugin directory containing `files/` to include the upgrade case.
+Run `php .github/tests/redemption.php`. The test builds a temporary site and
+schema, then removes them. It does not load your site's `init.php`.
+
 ## Questions or Issues
 
 If you have any issues please open an issue here on GitHub. This includes feature requests. You can see upcoming features and existing bugs in the issue tracker. If you wish to resolve an issue, you may complete a pull request. Please do not make a pull request for features without opening an issue first.

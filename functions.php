@@ -205,62 +205,128 @@ function Coupons_expireCoupon($coupon = null, $all = false)
 function Coupons_validateCoupon($coupon)
 {
     global $db, $user;
-    $return = [];
-    $return['state'] = false;
-
     if (!$user->isLoggedIn()) {
-        $return['error'] = 'not_logged_in';
-
-        return $return;
+        return ['state' => false, 'error' => 'not_logged_in'];
     }
 
-    $db->query('SELECT c.*, GROUP_CONCAT(cp.fkPermissionID) PermissionIds, GROUP_CONCAT(crp.fkPermissionID) RequiredPermissionIds FROM coupons c LEFT JOIN coupons_permissions cp ON cp.fkCouponID = c.kCouponID LEFT JOIN coupons_required_permissions crp ON crp.fkCouponID = c.kCouponID LEFT JOIN(SELECT fkCouponID, COUNT(ch.kCouponHistoryID) CouponUseCount FROM coupons_history ch GROUP BY ch.fkCouponID) cu ON cu.fkCouponID = c.kCouponID WHERE c.Coupon = ? AND (c.CouponExpirationDate IS NULL OR c.CouponExpirationDate > NOW()) AND (c.CouponUseLimit IS NULL OR cu.CouponUseCount IS NULL OR c.CouponUseLimit > cu.CouponUseCount)', [$coupon]);
-    if (!$db->error()) {
-        $count = $db->count();
-        if ($count == 1) {
-            $couponData = $db->first();
-            if ($couponData->kCouponID == null) {
-                $return['error'] = 'db_no_results';
+    $db->query('SELECT c.* FROM coupons c WHERE c.Coupon = ?
+        AND (c.CouponExpirationDate IS NULL OR c.CouponExpirationDate > NOW())
+        AND (c.CouponUseLimit IS NULL OR c.CouponUseLimit >
+            (SELECT COUNT(*) FROM coupons_history h WHERE h.fkCouponID = c.kCouponID))', [$coupon]);
+    if ($db->error()) {
+        return ['state' => false, 'error' => 'db_error'];
+    }
+    if ($db->count() !== 1) {
+        return ['state' => false, 'error' => $db->count() ? 'db_too_many_results' : 'db_no_results'];
+    }
+    $data = $db->first();
 
-                return $return;
-            }
-            $couponRequiredPermissions = explode(',', $couponData->RequiredPermissionIds);
-            if ($couponData->RequiredPermissionIds !== null && count($couponRequiredPermissions) > 0) {
-                if (hasPerm($couponRequiredPermissions, null, false)) {
-                    $return['state'] = true;
-                    $return['data'] = $couponData;
-
-                    return $return;
-                } else {
-                    $return['error'] = 'missing_permission';
-
-                    return $return;
-                }
-            } else {
-                $return['state'] = true;
-                $return['data'] = $couponData;
-
-                return $return;
-            }
-        } elseif ($count > 1) {
-            $return['error'] = 'db_too_many_results';
-
-            return $return;
-        } else {
-            $return['error'] = 'db_no_results';
-
-            return $return;
+    // Read each list separately. Joining both multiplies rows, and GROUP_CONCAT can truncate grants.
+    foreach (['PermissionIds' => 'coupons_permissions', 'RequiredPermissionIds' => 'coupons_required_permissions'] as $field => $table) {
+        $db->query("SELECT DISTINCT fkPermissionID FROM $table WHERE fkCouponID = ? ORDER BY fkPermissionID", [$data->kCouponID]);
+        if ($db->error()) {
+            return ['state' => false, 'error' => 'db_error'];
         }
-    } else {
-        logger($user->data()->id, 'Coupons_validateCoupon', "Failed to validate coupon {$coupon}", json_encode(['ERROR' => $db->errorString()]));
-        $return['error'] = 'db_error';
-
-        return $return;
+        $ids = array_column($db->results(), 'fkPermissionID');
+        $data->$field = $ids ? implode(',', $ids) : null;
     }
 
-    $return['error'] = 'request_unhandled';
+    if ($data->RequiredPermissionIds !== null && !hasPerm(explode(',', $data->RequiredPermissionIds), null, false)) {
+        return ['state' => false, 'error' => 'missing_permission'];
+    }
 
-    return $return;
+    return ['state' => true, 'data' => $data];
+}
+
+// This function owns the transaction. The site hook must never run on a tentative redemption.
+function Coupons_redeemCoupon($coupon)
+{
+    global $db, $user;
+    if (!$user->isLoggedIn()) {
+        return ['state' => false, 'error' => 'not_logged_in'];
+    }
+    $userId = (int) $user->data()->id;
+    $failure = ['state' => false, 'error' => 'db_error'];
+    $started = false;
+    try {
+        if ($db->inTransaction()) {
+            return $failure;
+        }
+
+        // Older installs inherited the site's default engine. Never make partial MyISAM writes.
+        $db->query("SELECT TABLE_NAME FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA = DATABASE() AND ENGINE = 'InnoDB'
+            AND TABLE_NAME IN ('coupons', 'coupons_history', 'coupons_rewards', 'user_permission_matches', 'users')");
+        if ($db->error() || $db->count() !== 5) {
+            return ['state' => false, 'error' => 'transactional_tables_required'];
+        }
+
+        $started = $db->beginTransaction();
+        if (!$started) {
+            return $failure;
+        }
+        // Acquire both locks before the first consistent read, including under REPEATABLE READ.
+        $db->query('SELECT kCouponID FROM coupons WHERE Coupon = ? FOR UPDATE', [$coupon]);
+        if ($db->error()) {
+            return $failure;
+        }
+        $locked = array_column($db->results(), 'kCouponID');
+        if (!$locked) {
+            return ['state' => false, 'error' => 'db_no_results'];
+        }
+        $db->query('SELECT id FROM users WHERE id = ? FOR UPDATE', [$userId]);
+        if ($db->error() || !$db->count()) {
+            return $failure;
+        }
+
+        $result = Coupons_validateCoupon($coupon);
+        if (!$result['state']) {
+            return $result;
+        }
+        $data = $result['data'];
+        // A code may be reissued after expiration. Only the eligible, locked row may be spent.
+        if (!in_array($data->kCouponID, $locked, true)) {
+            return $failure;
+        }
+        $permissions = $data->PermissionIds === null ? [] : explode(',', $data->PermissionIds);
+        if ($permissions) {
+            // hasPerm() logs read errors on this connection, clearing the original error flag.
+            $db->query('SELECT permission_id FROM user_permission_matches WHERE user_id = ?', [$userId]);
+            if ($db->error()) {
+                return $failure;
+            }
+            $permissions = array_diff($permissions, array_column($db->results(), 'permission_id'));
+        }
+        if (!$db->insert('coupons_history', ['fkCouponID' => $data->kCouponID, 'fkUserID' => $userId])) {
+            return $failure;
+        }
+        foreach ($permissions as $permission) {
+            if (!$db->insert('user_permission_matches', ['user_id' => $userId, 'permission_id' => $permission])
+                || !Coupons_trackReward('Permission_Add', $permission)['state'] || !$db->inTransaction()) {
+                return $failure;
+            }
+        }
+        if (!$db->commit()) {
+            return $failure;
+        }
+    } catch (Throwable $e) {
+        return $failure;
+    } finally {
+        if ($started && $db->inTransaction()) {
+            $db->rollBack();
+        }
+    }
+
+    // Site hooks can redirect and end the request, so record the committed use first.
+    logger($userId, 'Coupons', 'Redeemed coupon #'.$data->kCouponID);
+    try {
+        Coupons_onCouponRedeem($data);
+    } catch (Throwable $e) {
+        $result['hook_failed'] = true;
+        logger($userId, 'Coupons', 'Post-redemption hook failed for coupon #'.$data->kCouponID);
+    }
+
+    return $result;
 }
 
 function Coupons_trackReward($rewardType, $rewardId)
@@ -276,9 +342,9 @@ function Coupons_trackReward($rewardType, $rewardId)
     }
 
     $fields = [
-    'RewardType' => $rewardType,
-    'RewardId' => $rewardId,
-  ];
+        'RewardType' => $rewardType,
+        'RewardId' => $rewardId,
+    ];
 
     $db->insert('coupons_rewards', $fields);
     if (!$db->error()) {
