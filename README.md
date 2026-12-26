@@ -1,6 +1,16 @@
 # UserSpice Coupons Plugin
 
-**This plugin is considered beta, please submit issues and requests here on GitHub.**
+## Changes in 1.1.2
+
+- Deactivating the updated plugin preserves all five coupon tables.
+- Concurrent redemptions respect the use limit. A failed permission grant or
+  reward entry rolls back the entire redemption, including its history.
+- Updates refresh stock pages and preserve custom pages for review.
+
+**Upgrading from 1.1.1?** [Read the upgrade steps](#upgrading-from-111)
+before using Plugin Manager. Deactivating that older version can erase coupon data.
+
+## About
 
 This plugin allows you to generate and redeem coupons with permission levels or other integrations you wish to develop for your project.
 
@@ -14,17 +24,24 @@ UserSpice can be downloaded from their [website](https://userspice.com/) or on [
 2. Search for "Coupons"
 3. Press "Download"
 4. Press "Checkout/Install"
-5. **IMPORTANT**: Click the Configure Button to Initialize the Plugin on Fresh Installs
+5. Click Configure to open the Coupons dashboard.
 6. **RECOMMENDED** Add a hyperlink to the redemption page within your project or navigation: `<<PROJECT_URL>>/coupons/`
 
 ### Manually
 
-1. Download the Release ZIP
+1. Download the release asset `coupons.zip` and extract it.
 2. Upload the Plugin Folder to `usersc/plugins`
 3. Visit the Plugin Manager
 4. Press "Install Plugin"
-5. **IMPORTANT**: Click the Configure Button to Initialize the Plugin on Fresh Installs
+5. Click Configure to open the Coupons dashboard.
 6. **RECOMMENDED** Add a hyperlink to the redemption page within your project or navigation: `<<PROJECT_URL>>/coupons/`
+
+### First visit
+
+Open `/coupons/` as an administrator before sharing the link. If UserSpice
+opens Page Manager, confirm the access settings for `coupons/index.php` and
+grant access to the intended signed-in users. Return to the page and verify
+that the redemption form appears.
 
 ## Upgrading from 1.1.1
 

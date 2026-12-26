@@ -49,7 +49,7 @@ class Session
 {
     public static function get($key)
     {
-        return '[]';
+        return null; // No session errors on a fresh visit.
     }
 
     public static function delete($key)
@@ -90,6 +90,7 @@ function redeem($code, $byLink = false)
     ob_start();
     include 'index.php';
     $html = ob_get_clean();
+    check(strpos($html, 'Deprecated:') === false, 'No PHP deprecation in the redemption page');
     chdir($cwd);
 
     return strpos($html, "You've redeemed the code!") !== false;

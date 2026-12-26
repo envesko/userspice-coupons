@@ -123,8 +123,10 @@ if (isset($_POST) || $post_bypass) {
         }
         $coupon_code = (Input::get('coupon_code') == '') ? null : Input::get('coupon_code');
         $coupon_type = (Input::get('coupon_type') == '') ? null : Input::get('coupon_type');
-        $coupon_permissions = (Input::get('permissions') == '') ? null : Input::get('permissions');
-        $coupon_required_permissions = (Input::get('required_permissions') == '') ? null : Input::get('required_permissions');
+        $coupon_permissions = Input::get('permissions');
+        $coupon_permissions = is_array($coupon_permissions) ? $coupon_permissions : [];
+        $coupon_required_permissions = Input::get('required_permissions');
+        $coupon_required_permissions = is_array($coupon_required_permissions) ? $coupon_required_permissions : [];
         $coupon_use_limit = (Input::get('coupon_use_limit') == '') ? null : Input::get('coupon_use_limit');
         if ($coupon_use_limit != null && $coupon_use_limit < 0) {
             $errors[] = 'Coupon Use Limmit may not be less than 1';
@@ -132,7 +134,7 @@ if (isset($_POST) || $post_bypass) {
         }
         $coupon_create_amount = (int) Input::get('coupon_create_amount') ?? null;
         $coupon_expiry_date = (Input::get('coupon_expiry_date') == '') ? null : date('Y-m-d H:i:s', strtotime(Input::get('coupon_expiry_date')));
-        if (date('Y-m-d', strtotime($coupon_expiry_date)) == '1969-12-31') {
+        if ($coupon_expiry_date !== null && date('Y-m-d', strtotime($coupon_expiry_date)) == '1969-12-31') {
             $coupon_expiry_date = null;
         }
         if ($coupon_expiry_date != null) {
@@ -264,7 +266,7 @@ if (isset($_POST) || $post_bypass) {
     }
 }
 
-$stored_errors = json_decode(Session::get('errors')) ?? [];
+$stored_errors = json_decode(Session::get('errors') ?? '[]') ?? [];
 foreach ($stored_errors as $stored_error) {
     $errors[] = $stored_error;
 }
@@ -343,7 +345,7 @@ if ($page == null && !isset($action)) {
                         <?php } ?>
                       </td>
                       <td>
-                        <button class="btn btn-sm btn-secondary" data-clipboard-text="<?php echo str_replace('dashboard', 'redeem', explode('?', 'https://'.Server::get('HTTP_HOST').Server::get('REQUEST_URI'))[0]).$coupon->Coupon.'/'; ?>">Copy Redemption Link</button>
+                        <button class="btn btn-sm btn-secondary" data-coupon-path="<?= htmlspecialchars($us_url_root . 'coupons/redeem/' . rawurlencode((string) $coupon->Coupon) . '/', ENT_QUOTES, 'UTF-8') ?>">Copy Redemption Link</button>
                         <button class="btn btn-sm btn-success" id="coupon_metadata" data-id="<?php echo $coupon->Coupon; ?>">Metadata</button>
                         <!-- <button class="btn btn-sm btn-success">Usage</button> -->
                         <a href='<?php echo "{$relRed}task/expire/{$coupon->Coupon}/"; ?>' class="btn btn-sm btn-danger">Expire</a>
@@ -481,7 +483,12 @@ if ($page == null && !isset($action)) {
   <script src="https://cdnjs.cloudflare.com/ajax/libs/datatables/1.10.21/js/jquery.dataTables.min.js" integrity="sha512-BkpSL20WETFylMrcirBahHfSnY++H2O1W+UnEEO4yNIl+jI2+zowyoGJpbtk6bx97fBXf++WJHSSK2MV4ghPcg==" crossorigin="anonymous"></script>
   <script>
   $(function () {
-    new ClipboardJS('.btn');
+    // Keep the browser's public host and port, including IPv6 brackets.
+    new ClipboardJS('[data-coupon-path]', {
+      text: function (button) {
+        return 'https://' + window.location.host + button.dataset.couponPath;
+      }
+    });
 
     main_div = $('main.container')
     main_div.removeClass('container');

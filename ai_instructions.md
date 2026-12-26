@@ -23,5 +23,5 @@ changing a shipped page. See README for upgrades from 1.1.1.
 
 ## Key conventions
 The `files/api.php` endpoint is master/permission-2 gated + CSRF-checked (`Token::check`). SQL is
-parameter-bound. Bumped to UserSpice 6.1.0. `update.php` is deprecated (now a stub); schema changes
+parameter-bound. Tested on UserSpice 6.2.1. `update.php` is deprecated (now a stub); schema changes
 go in `migrate.php`.
