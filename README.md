@@ -49,6 +49,9 @@ that the redemption form appears.
 Back up all five coupon tables and the site's `coupons/` directory first. Pause
 redemptions while updating the plugin and running migration `00001`.
 
+The update adds a lookup index to older coupon tables when needed. Allow time
+for the database to build it before resuming redemptions.
+
 The update refreshes stock copies of `index.php`, `api.php` and `.htaccess` in
 `coupons/`. It preserves unfamiliar files and reports which pages need attention.
 If a page is customized, review the changes against the new `files/` version before

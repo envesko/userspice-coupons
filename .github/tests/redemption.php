@@ -199,7 +199,10 @@ if (!$legacy) {
     $historySql = 'SELECT * FROM coupons_history ORDER BY kCouponHistoryID';
     $history = sql($historySql)->results();
     sql("UPDATE us_plugins SET updates = '[]' WHERE plugin = 'coupons'");
+    sql('ALTER TABLE coupons DROP INDEX Coupon'); // The public 1.1.1 schema only has its primary key.
     lifecycle('migrate'); // An active Spice Shaker update skips install.php.
+    $lookup = "SHOW INDEX FROM coupons WHERE Column_name = 'Coupon' AND Seq_in_index = 1 AND Sub_part IS NULL";
+    check(sql($lookup)->count() === 1, 'An active upgrade adds a coupon lookup index');
     foreach ($pages as $page => $expected) {
         check(file_get_contents($web.$page) === file_get_contents($pluginDir.'/files/'.$page), "Upgrade refreshes stock $page");
     }
@@ -207,6 +210,15 @@ if (!$legacy) {
     check(file_get_contents($web.'local.txt') === 'site file', 'Upgrade retains unrelated files');
     check(in_array('00001', json_decode(sql("SELECT updates FROM us_plugins WHERE plugin = 'coupons'")->first()->updates, true), true),
         'Successful 1.1.1 upgrade is recorded');
+    // A retry must accept an equivalent site-owned index under a different name.
+    $index = sql($lookup)->first()->Key_name;
+    sql("ALTER TABLE coupons RENAME INDEX $index TO site_lookup");
+    sql("UPDATE us_plugins SET updates = '[]' WHERE plugin = 'coupons'");
+    lifecycle('migrate');
+    check(sql($lookup)->count() === 1 && sql($lookup)->first()->Key_name === 'site_lookup',
+        'A migration retry reuses the existing lookup index');
+    check(json_decode(sql("SELECT updates FROM us_plugins WHERE plugin = 'coupons'")->first()->updates, true) === ['00001'],
+        'Retry records the migration with the site-owned index');
 }
 $custom = "<?php // Site-specific customization\n";
 file_put_contents($web.'api.php', $custom);
